@@ -192,7 +192,7 @@ def live_run(submission, run_dir, manifest):
             )
         mongo.admin.command("ping")
         database = manifest["database"]
-        if mongo.list_database_names(filter={"name": database}):
+        if database in mongo.list_database_names():
             raise RuntimeError("Demo database already exists; refusing to reuse it.")
         manifest["redis_version"] = redis.info("server")["redis_version"]
         manifest["mongo_version"] = mongo.server_info()["version"]
