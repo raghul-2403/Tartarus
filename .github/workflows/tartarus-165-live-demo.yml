@@ -1,0 +1,92 @@
+name: Tartarus 165 live queue demo
+
+on:
+  push:
+    branches:
+      - codex/tartarus-165-live-demo
+    paths:
+      - .github/workflows/tartarus-165-live-demo.yml
+      - tools/queue-demo/**
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    if: github.repository == 'raghul-2403/Tartarus' && github.ref == 'refs/heads/codex/tartarus-165-live-demo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PR_HEAD: b026109730aae59157c48064dfc27c3159262248
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "127.0.0.1:16379:6379"
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+      mongo:
+        image: mongo:7
+        ports:
+          - "127.0.0.1:27018:27017"
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 30
+          --health-start-period 10s
+
+    steps:
+      - name: Confirm PR head is still the reviewed revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          actual=$(gh api repos/opencodeiiita/Tartarus/pulls/165 --jq '.head.sha + " " + .head.repo.full_name')
+          if [ "$actual" != "$PR_HEAD raghul-2403/Tartarus" ]; then
+            echo "PR head or source repository changed. Review and update the pin."
+            exit 1
+          fi
+
+      - name: Check out the reviewed demo
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: proposal
+          persist-credentials: false
+
+      - name: Check out the exact PR source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: raghul-2403/Tartarus
+          ref: ${{ env.PR_HEAD }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install locked Python dependencies on the runner
+        working-directory: source/backend
+        run: uv sync --locked --no-dev --python 3.12
+
+      - name: Run against live service containers
+        working-directory: source/backend
+        run: |
+          .venv/bin/python "$GITHUB_WORKSPACE/proposal/tools/queue-demo/run_demo.py" \
+            --backend "$GITHUB_WORKSPACE/source/backend" \
+            --expected-sha "$PR_HEAD" \
+            --live --confirm-isolated-services
+
+      - name: Preserve evidence and failure logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tartarus-165-live-evidence
+          path: proposal/tools/queue-demo/evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
